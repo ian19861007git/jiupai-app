@@ -1,6 +1,6 @@
 /* 揪排 App service worker：快取外殼（沒網路也開得起來）、收推播、點通知打開 App。
    推播內容由揪排的 Apps Script 加密送出（標準 Web Push），這裡只負責顯示。全部免費。 */
-var CACHE = 'jiupai-shell-v2';
+var CACHE = 'jiupai-shell-v3';
 var SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-512-maskable.png', './icons/apple-touch-icon.png', './icons/badge-72.png'];
 
@@ -19,6 +19,9 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;   // Apps Script、字型等外部請求不攔
+  // ★ 2026/12/01 w/ 是揪排網頁的新網址（LINE 裡的揪排 App、報名頁…），不是這個 App 的外殼：一律直接上網，不快取，
+  //   也不能被存成外殼頁（下面的 c.put('./') 會把任何打開的頁面存成外殼）
+  if (url.pathname.indexOf('/w/') >= 0) return;
   if (req.mode === 'navigate') {
     // 外殼頁：先上網抓最新的，沒網路才用快取
     // 外殼頁每次都向 GitHub 確認有沒有新版（cache: no-cache），修正才不會被手機快取卡住

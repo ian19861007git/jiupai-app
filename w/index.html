@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>載入中</title>
+<style>
+:root{color-scheme:light dark;--bg:#F0EFEA;--sec:#727789;--pri:#1F2A44;--on-pri:#F6EBD0}
+@media (prefers-color-scheme:dark){:root{--bg:#11141D;--sec:#9097A8;--pri:#E2B65C;--on-pri:#11141D}}
+html,body{margin:0;height:100%;background:var(--bg)}
+#sp{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;
+ text-align:center;color:var(--sec);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans TC",sans-serif;-webkit-font-smoothing:antialiased}
+.spin{width:22px;height:22px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#msg{font-size:14px;letter-spacing:.08em;line-height:1.8}
+#retry{display:none;border:none;background:var(--pri);color:var(--on-pri);border-radius:4px;padding:11px 28px;font:inherit;font-size:14px;letter-spacing:.2em;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="sp"><div class="spin" id="spin"></div><div id="msg">載入中</div><button id="retry" type="button">重新整理</button></div>
+<script>
+/* 揪排網頁的新網址（2026/12/01）：這頁只負責「載入」，畫面與資料都由揪排的 Apps Script 提供（回傳 JSON），
+   瀏覽器不會打開 script.google.com，所以不會出現 Google 的提示列。
+   這裡沒有任何金鑰或個人資料；登入、報名等每個操作都在 Apps Script 端驗證身分。
+   頁面：w/（揪排 App，LIFF 的 Endpoint URL）、w/?p=admin、w/?p=reg（報名頁）、w/?p=bview&k=…（B群組名單）
+   ★ 這頁的文字不寫「揪排」：臨打也會打開這頁（畫面載入後才依身分顯示稱呼）。 */
+(function () {
+  'use strict';
+  var API = 'https://script.google.com/macros/s/AKfycbySN8lqTN4g7ob7VzLR13hkA2la0JAd4EVjAFx_KXw_Ft4w-ozrmvDFVn4RyBNb_a16jQ/exec';
+  var LIFF_ID = '2008750286-Spza9nvx';
+  var LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
+  var PASS = ['p', 'host', 'gid', 'di', 'k', 'liff.state'];   // 只把這些參數交給 Apps Script（登入用的 code 等不外傳）
+
+  var q = null;
+  try { q = new URLSearchParams(location.search); } catch (e) {}
+  function has(k) { return !!(q && q.has(k)); }
+  var view = (q && q.get('p')) || '';
+  var useLiff = view !== 'bview';
+  // LINE 會自己轉址的情況：開 liff.line.me/…?參數（liff.state），或 LINE 以外瀏覽器登入回來（liffClientId）
+  var lineRedirect = has('liff.state') || has('liffClientId');
+
+  var msg = document.getElementById('msg'), retry = document.getElementById('retry');
+  retry.onclick = function () { location.reload(); };
+  var done = false;
+
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // 1. LINE 元件（LIFF）和抓畫面同時進行；畫面裡的程式直接沿用這個結果（window.__JP_LIFF_P），不重複初始化
+  function initLiff() {
+    return new Promise(function (resolve) {
+      var t = setTimeout(function () { resolve(false); }, 6000);
+      var go = function () {
+        try {
+          window.liff.init({ liffId: LIFF_ID }).then(function () {
+            clearTimeout(t); window.__JP_LIFF_OK = true; resolve(true);
+          }, function () { clearTimeout(t); resolve(false); });
+        } catch (e) { clearTimeout(t); resolve(false); }
+      };
+      if (window.liff) { go(); return; }
+      var s = document.createElement('script');
+      s.src = LIFF_SDK;
+      s.onload = go;
+      s.onerror = function () { clearTimeout(t); resolve(false); };
+      document.head.appendChild(s);
+    });
+  }
+  var liffP = useLiff ? initLiff() : null;
+  if (liffP) window.__JP_LIFF_P = liffP;
+
+  // 2. 向 Apps Script 抓畫面（JSON）
+  var qs = 'web=page';
+  PASS.forEach(function (k) { if (has(k)) qs += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(q.get(k)); });
+  function fetchPage(n) {
+    return fetch(API + '?' + qs, { credentials: 'omit', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok || !j.html) { var er = new Error((j && j.e) || ''); er.jp = 1; throw er; }
+        return j;
+      })
+      .catch(function (e) {
+        if (n < 2 && !(e && e.jp)) {
+          msg.textContent = '連線中，請稍候';
+          return wait(1500).then(function () { return fetchPage(n + 1); });
+        }
+        throw e;
+      });
+  }
+
+  // 3. 什麼時候畫：
+  //   ・一定要等 LINE 元件載完、初始化結束（成功、失敗或逾時）才換畫面：換畫面（document.open）會中斷還在下載的元件
+  //   ・開 liff.line.me/…?參數 進來（liff.state）：LINE 元件會跳到真正的網址 → 先等它跳，沒跳走才抓畫面（省一次 Apps Script）
+  //   ・LINE 以外瀏覽器登入回來（liffClientId）：LINE 元件可能再跳一次 → 多等一下
+  var pageP, gate = liffP || Promise.resolve();
+  if (has('liff.state') && liffP) {
+    pageP = liffP.then(function () { return wait(1500); }).then(function () { return fetchPage(0); });
+  } else {
+    pageP = fetchPage(0);
+    if (lineRedirect && liffP) gate = liffP.then(function () { return wait(1500); });
+  }
+
+  Promise.all([pageP, gate]).then(function (a) { show(a[0]); }, fail);
+
+  // ★ 一定要等這頁本身解析完才換成畫面：解析中呼叫 document.open() 會被瀏覽器忽略，畫面會接在載入畫面後面
+  function show(j) {
+    if (done) return;
+    done = true;
+    var go = function () {
+      setTimeout(function () {
+        document.open();
+        document.write(j.html);
+        document.close();
+        try { if (j.title) document.title = j.title; } catch (e) {}
+      }, 0);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  }
+  function fail(e) {
+    if (done) return;
+    document.getElementById('spin').style.display = 'none';
+    msg.textContent = (e && e.jp && e.message) ? e.message : '連線失敗，請確認網路後再試一次';
+    retry.style.display = 'inline-block';
+  }
+})();
+</script>
+</body>
+</html>

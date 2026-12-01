@@ -17,6 +17,21 @@
 | `manifest.webmanifest` | App 名稱、圖示、主畫面顯示方式 |
 | `icons/` | 夜燈配色圖示（藏青 × 金） |
 
+## w/：揪排網頁的新網址（2026/12/01）
+
+直接打開 Apps Script 網址時，Google 一定會在最上面加一行「這個應用程式是由 Google Apps Script 的使用者建立」。
+`w/` 是一張很小的載入頁，向揪排的 Apps Script 抓畫面（JSON）後畫出來，瀏覽器不會打開 script.google.com，就不會有那行字。
+這裡一樣**沒有任何金鑰或個人資料**。
+
+| 網址 | 頁面 |
+|---|---|
+| `w/` | 揪排 App（LINE 裡的 LIFF 指到這裡；`?host=`、`?gid=`、`?di=1` 和以前一樣） |
+| `w/?p=admin` | 揪排 App 管理／開團 |
+| `w/?p=reg` | 報名頁 |
+| `w/?p=bview&k=通行碼` | B群組唯讀名單 |
+
+切換：管理員私訊揪排 `!新網頁`（改用這裡）、`!舊網頁`（換回 Apps Script 網址）、`!網頁狀態`。
+
 ## 費用
 
 全部 0 元：GitHub Pages（公開專案免費）、網頁推播（Apple／Google 推播服務免費、不限則數，
