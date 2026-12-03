@@ -2,6 +2,34 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
+<script>
+/* ★ 2026/12/03 網址搬家（舊網址 *.github.io → 新網址）。在新網址上這段什麼都不做。
+   - 一般瀏覽器：直接轉到新網址，參數與 # 原樣帶過去
+   - 已經加到主畫面的舊 App：顯示「已搬家」說明和按鈕，並取消舊網址的通知訂閱，
+     免得裝了新 App 之後同一則通知收到兩次 */
+(function () {
+  if (!/\.github\.io$/i.test(location.hostname)) return;
+  var OLD = '/jiupai-app/', NEW = 'https://volley-go.pages.dev/';
+  var p = location.pathname, rest = p.indexOf(OLD) === 0 ? p.slice(OLD.length) : '';
+  var app = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  if (!app) {
+    location.replace(NEW + rest + location.search + location.hash);
+    document.write('<plaintext style="display:none">');
+    return;
+  }
+  try {
+    navigator.serviceWorker.getRegistrations().then(function (rs) {
+      rs.forEach(function (r) {
+        r.pushManager.getSubscription()
+          .then(function (s) { return s && s.unsubscribe(); })
+          .catch(function () {})
+          .then(function () { return r.unregister(); });
+      });
+    }).catch(function () {});
+  } catch (e) {}
+  document.write('<meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;background:#11141D}</style><div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;color:#ECE6D8;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif"><img src="icons/icon-192.png" alt="" style="width:88px;height:88px;border-radius:20px"><div style="font-size:20px;letter-spacing:.3em;text-indent:.3em">揪排</div><div style="width:28px;height:1px;background:#E2B65C"></div><div style="font-size:15px;line-height:1.9;max-width:320px">App 已經搬到新網址。<br>請按下面的按鈕打開新網址，<br>再重新「加到主畫面」並開啟通知。<br>這個舊圖示之後可以刪掉。</div><a href="' + NEW + '?src=moved" style="background:#E2B65C;color:#11141D;padding:12px 28px;border-radius:4px;text-decoration:none;letter-spacing:.2em">開啟新網址</a></div><plaintext style="display:none">');
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>揪排</title>
 <meta name="description" content="揪排：排球報名、候補、繳費與 MVP 投票">

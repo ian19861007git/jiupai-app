@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>揪排分享</title>
+<!--
+  揪排「傳圖卡給 LINE 好友／群組」專用頁（放在 Cloudflare Pages 的 share/，免費）
+  為什麼要獨立一頁：LINE 的分享功能（shareTargetPicker）只能在「網址和 LIFF 設定一模一樣」的頁面上啟動，
+  而 Apps Script 的網頁其實是包在 Google 的 iframe 裡，網址對不上，所以在報名 App 裡永遠開不起來。
+  這一頁不需要改任何內容：LIFF ID 由報名 App 帶過來。
+  費用：0 元。圖卡是球友用自己的帳號傳的，不算官方帳號推播。
+-->
+<style>
+  :root{ --bg:#0F131D; --card:#161B28; --line:#2A3142; --text:#ECE6D8; --sub:#A2A8B8; --gold:#E2B65C; --btn:#A87A2A; --ok:#93C2A8; --bad:#E08A7C; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; }
+  main{ max-width:420px; margin:0 auto; padding:28px 16px 40px; }
+  h1{ font-size:18px; font-weight:600; letter-spacing:.04em; margin:0 0 16px; }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card b{ display:block; font-size:16px; margin-bottom:6px; }
+  .card div{ color:var(--sub); font-size:13.5px; line-height:1.7; }
+  button,a.btn{ display:block; width:100%; margin-top:14px; padding:13px; border:0; border-radius:8px; font-size:15px; text-align:center; text-decoration:none; cursor:pointer; }
+  .pri{ background:var(--btn); color:#fff; }
+  .sec{ background:transparent; color:var(--text); border:1px solid var(--line) !important; }
+  #msg{ margin-top:16px; font-size:14px; line-height:1.6; min-height:22px; }
+  .ok{ color:var(--ok); } .bad{ color:var(--bad); }
+  details{ margin-top:22px; color:var(--sub); font-size:12px; }
+  pre{ white-space:pre-wrap; word-break:break-all; }
+  .hidden{ display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🏐 分享場次給 LINE 好友／群組</h1>
+  <div class="card" id="preview"><b>載入中…</b><div></div></div>
+  <button class="pri hidden" id="go">選擇好友／群組並傳送</button>
+  <a class="btn sec hidden" id="back" target="_top">回到揪排報名頁</a>
+  <button class="sec hidden" id="close">完成，關閉</button>
+  <div id="msg"></div>
+  <details><summary>診斷資訊（打不開時截圖這裡）</summary><pre id="diag"></pre></details>
+</main>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+(function () {
+  // 圖卡上的按鈕只允許連回揪排報名 App（避免這一頁被拿去產生別的連結）
+  var APP_PREFIX = 'https://liff.line.me/2008750286-Spza9nvx';
+  var diag = [];
+  function log(k, v) { diag.push(k + '：' + v); document.getElementById('diag').textContent = diag.join('\n'); }
+  function msg(t, cls) { var m = document.getElementById('msg'); m.textContent = t; m.className = cls || ''; }
+  function show(id, on) { document.getElementById(id).classList.toggle('hidden', !on); }
+
+  // 參數可能在網址上，也可能包在 liff.state 裡（LINE 轉址時）
+  function params() {
+    var q = new URLSearchParams(location.search), out = { sid: q.get('sid') || '', d: q.get('d') || '' };
+    var st = q.get('liff.state');
+    if (st) {
+      try {
+        var s = decodeURIComponent(st); var i = s.indexOf('?');
+        var q2 = new URLSearchParams(i >= 0 ? s.slice(i + 1) : s);
+        out.sid = out.sid || q2.get('sid') || ''; out.d = out.d || q2.get('d') || '';
+      } catch (e) {}
+    }
+    out.sid = out.sid.replace(/[^0-9A-Za-z-]/g, '');
+    return out;
+  }
+  function decode(d) {
+    var b = d.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+    return JSON.parse(decodeURIComponent(escape(atob(b))));
+  }
+  function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function num(x) { var n = parseInt(x, 10); return isNaN(n) ? 0 : n; }
+
+  // 與揪排 App 內建的分享圖卡同一款（夜燈配色）
+  function buildFlex(g) {
+    var P = { cardBg:'#161B28', textMain:'#ECE6D8', textSub:'#A2A8B8', divider:'#2A3142', badge:'#E2B65C', badgeBg:'#2E2A20', ok:'#93C2A8', full:'#E08A7C', button:'#A87A2A' };
+    var mFull = g.mc >= g.mm, fFull = g.fc >= g.fm, both = mFull && fFull;
+    var fee = (String(g.f || '').match(/\d+/) || [])[0];
+    var info = [{ type:'text', text:'時間　' + (g.t || '未定'), size:'sm', color:P.textSub, wrap:true }];
+    if (fee) info.push({ type:'text', text:'費用　$' + fee, size:'sm', color:P.textSub, wrap:true });
+    if (g.l) info.push({ type:'text', text:'地點　' + g.l, size:'sm', color:P.textSub, wrap:true });
+    return { type:'flex', altText: cut('🏐 ' + g.v + (both ? ' 候補中' : ' 報名中'), 400), contents:{ type:'bubble', size:'kilo',
+      body:{ type:'box', layout:'vertical', backgroundColor:P.cardBg, paddingAll:'13px', contents:[
+        { type:'box', layout:'vertical', backgroundColor:P.badgeBg, cornerRadius:'20px', paddingAll:'4px', paddingStart:'10px', paddingEnd:'10px',
+          contents:[{ type:'text', text: both ? '已額滿・可候補' : '開放報名中', size:'xs', weight:'bold', color:P.badge, align:'center' }] },
+        { type:'text', text: g.v || '場次', margin:'md', weight:'bold', size:'md', color:P.textMain, wrap:true },
+        { type:'separator', margin:'sm', color:P.divider },
+        { type:'box', layout:'vertical', margin:'sm', spacing:'xs', contents: info },
+        { type:'separator', margin:'sm', color:P.divider },
+        { type:'text', text:'男　' + g.mc + ' / ' + g.mm + (mFull ? '　已滿' : '') + '　　女　' + g.fc + ' / ' + g.fm + (fFull ? '　已滿' : ''),
+          margin:'sm', size:'sm', weight:'bold', color: both ? P.full : P.ok, wrap:true }
+      ]},
+      footer:{ type:'box', layout:'vertical', backgroundColor:P.cardBg, paddingAll:'13px', paddingTop:'0px', contents:[
+        { type:'button', style:'primary', color:P.button, height:'sm', action:{ type:'uri', label: both ? '登記候補' : '我要報名', uri: g.u } }
+      ]}
+    }};
+  }
+
+  var p = params(), g = null;
+  log('網址', location.origin + location.pathname);
+  log('LIFF ID', p.sid || '（沒有帶到）');
+  try {
+    var raw = decode(p.d);
+    g = { v: cut(raw.v, 60), t: cut(raw.t, 40), f: cut(raw.f, 20), l: cut(raw.l, 60),
+          mc: num(raw.mc), mm: num(raw.mm), fc: num(raw.fc), fm: num(raw.fm), u: String(raw.u || '') };
+    if (g.u !== APP_PREFIX && g.u.indexOf(APP_PREFIX + '?') !== 0) g.u = APP_PREFIX;
+  } catch (e) { g = null; }
+  if (!g || !g.v) { document.querySelector('#preview b').textContent = '找不到場次資料'; msg('請回到揪排報名頁，從場次的「分享」再按一次。', 'bad'); return; }
+  document.querySelector('#preview b').textContent = g.v;
+  document.querySelector('#preview div').textContent = (g.t ? '🕐 ' + g.t + '　' : '') + '男 ' + g.mc + '/' + g.mm + '・女 ' + g.fc + '/' + g.fm;
+  var back = document.getElementById('back'); back.href = g.u; show('back', true);
+  if (!p.sid) { msg('缺少 LIFF ID：請確認 Apps Script 的「指令碼屬性」SHARE_LIFF_ID 已設定。', 'bad'); return; }
+  if (!window.liff) { msg('LINE 元件載入失敗，請檢查網路後重新開啟。', 'bad'); log('liff SDK', '沒有載入'); return; }
+
+  var sending = false;
+  function send() {
+    if (sending) return; sending = true; msg('開啟選擇畫面…');
+    liff.shareTargetPicker([buildFlex(g)], { isMultiple: true }).then(function (res) {
+      sending = false;
+      if (res) { msg('✓ 已傳送', 'ok'); show('go', false); show('close', liff.isInClient()); }
+      else msg('已取消，沒有傳送。可以再按一次。');
+    }).catch(function (e) {
+      sending = false; log('分享錯誤', (e && (e.code + ' ' + e.message)) || e);
+      msg('傳送失敗：' + ((e && e.message) || e), 'bad');
+    });
+  }
+  document.getElementById('go').onclick = send;
+  document.getElementById('close').onclick = function () { try { liff.closeWindow(); } catch (e) {} };
+
+  liff.init({ liffId: p.sid, withLoginOnExternalBrowser: true }).then(function () {
+    var inClient = false, ver = '';
+    try { inClient = liff.isInClient(); ver = liff.getLineVersion() || ''; } catch (e) {}
+    log('在 LINE 裡開啟', inClient ? '是' : '否');
+    log('LINE 版本', ver || '—');
+    log('已登入', liff.isLoggedIn() ? '是' : '否');
+    var ok = liff.isApiAvailable('shareTargetPicker');
+    log('shareTargetPicker 可用', ok ? '是' : '否');
+    if (!ok) { msg('這個 LIFF App 還不能分享：請到 LINE Developers 的 LIFF 分頁啟用 shareTargetPicker（要先勾選同意條款）。', 'bad'); return; }
+    show('go', true);
+    if (inClient) send(); // 在 LINE 裡直接跳出選擇畫面
+  }).catch(function (e) {
+    log('初始化錯誤', (e && (e.code + ' ' + e.message)) || e);
+    msg('LINE 初始化失敗：' + ((e && e.message) || e) + '（請確認 LIFF 的 Endpoint URL 就是這一頁的網址）', 'bad');
+  });
+})();
+</script>
+</body>
+</html>

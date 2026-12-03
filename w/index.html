@@ -2,6 +2,17 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
+<script>
+/* ★ 2026/12/03 網址搬家：從舊網址（*.github.io）打開時轉到新網址，網址後面的參數與 # 原樣帶過去。
+   在新網址上這段什麼都不做。 */
+(function () {
+  if (!/\.github\.io$/i.test(location.hostname)) return;
+  var OLD = '/jiupai-app/w/', NEW = 'https://volley-go.pages.dev/w/';
+  var p = location.pathname, rest = p.indexOf(OLD) === 0 ? p.slice(OLD.length) : '';
+  location.replace(NEW + rest + location.search + location.hash);
+  document.write('<plaintext style="display:none">');  // 舊網址上不再執行這頁其餘的程式
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>載入中</title>

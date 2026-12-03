@@ -1,6 +1,8 @@
 # 揪排 App（外殼）
 
-把揪排加到手機主畫面的獨立 App（PWA）。網址：https://ian19861007git.github.io/jiupai-app/
+把揪排加到手機主畫面的獨立 App（PWA）。網址：https://volley-go.pages.dev/
+
+網站放在 Cloudflare Pages（免費），推上 main 就自動更新。舊網址（GitHub Pages）開啟時會自動轉到新網址。
 
 ## 這個專案放什麼
 
@@ -16,6 +18,7 @@
 | `sw.js` | 離線快取外殼、顯示推播通知、點通知打開 App |
 | `manifest.webmanifest` | App 名稱、圖示、主畫面顯示方式 |
 | `icons/` | 夜燈配色圖示（藏青 × 金） |
+| `share/` | 「傳圖卡」給 LINE 好友／群組的分享頁（LIFF） |
 
 ## w/：揪排網頁的新網址（2026/12/01）
 
@@ -34,7 +37,7 @@
 
 ## 費用
 
-全部 0 元：GitHub Pages（公開專案免費）、網頁推播（Apple／Google 推播服務免費、不限則數，
+全部 0 元：Cloudflare Pages（免費方案）、網頁推播（Apple／Google 推播服務免費、不限則數，
 不佔 LINE 官方帳號的訊息額度）。
 
 ## 怎麼裝

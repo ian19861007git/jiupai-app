@@ -21,10 +21,11 @@ self.addEventListener('fetch', function (e) {
   if (url.origin !== self.location.origin) return;   // Apps Script、字型等外部請求不攔
   // ★ 2026/12/01 w/ 是揪排網頁的新網址（LINE 裡的揪排 App、報名頁…），不是這個 App 的外殼：一律直接上網，不快取，
   //   也不能被存成外殼頁（下面的 c.put('./') 會把任何打開的頁面存成外殼）
-  if (url.pathname.indexOf('/w/') >= 0) return;
+  // ★ 2026/12/03 share/ 是「傳圖卡」分享頁（LIFF），一樣直接上網、不快取
+  if (url.pathname.indexOf('/w/') >= 0 || url.pathname.indexOf('/share/') >= 0) return;
   if (req.mode === 'navigate') {
     // 外殼頁：先上網抓最新的，沒網路才用快取
-    // 外殼頁每次都向 GitHub 確認有沒有新版（cache: no-cache），修正才不會被手機快取卡住
+    // 外殼頁每次都向伺服器確認有沒有新版（cache: no-cache），修正才不會被手機快取卡住
     e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
       if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put('./', copy); }); }
       return res;
