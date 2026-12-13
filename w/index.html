@@ -98,6 +98,39 @@ html,body{margin:0;height:100%;background:var(--bg)}
       });
   }
 
+  // 2b. ★ 2026/12/13 畫面存在手機上（localStorage）：第二次打開直接用上次的畫面，同時在背景抓新的，存給下一次用
+  //   ・畫面本身每個人都一樣（登入、場次、名單都是畫面打開後另外抓），存起來不含個人資料
+  //   ・不存：B群組名單（bview）、MVP 投票連結（畫面含當下的投票資訊）、LINE 轉址或登入回來的網址
+  //   ・最多存 3 天、最多 3 個網址；手機空間不夠就不存，照舊每次上網抓
+  var CK_PRE = 'jpw1:', MAX_AGE = 3 * 86400000, MAX_KEEP = 3;
+  var gidQ = (q && q.get('gid')) || '';
+  var CK = (!lineRedirect && !has('code') && view !== 'bview' && !/^mvp/i.test(gidQ)) ? CK_PRE + qs : null;
+  function readCache() {
+    if (!CK) return null;
+    try {
+      var o = JSON.parse(localStorage.getItem(CK) || 'null');
+      if (o && o.h && o.t && Date.now() - o.t < MAX_AGE) return { ok: 1, html: o.h, title: o.ti || '' };
+    } catch (e) {}
+    return null;
+  }
+  function saveCache(j) {
+    if (!CK) return;
+    try {
+      var old = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(CK_PRE) === 0 && k !== CK) {
+          var t = 0; try { t = (JSON.parse(localStorage.getItem(k)) || {}).t || 0; } catch (x) {}
+          old.push({ k: k, t: t });
+        }
+      }
+      old.sort(function (a, b) { return b.t - a.t; });
+      old.slice(MAX_KEEP - 1).forEach(function (o) { localStorage.removeItem(o.k); });
+      localStorage.setItem(CK, JSON.stringify({ h: j.html, ti: j.title || '', t: Date.now() }));
+    } catch (e) { try { localStorage.removeItem(CK); } catch (x) {} }
+  }
+  var cached = readCache();
+
   // 3. 什麼時候畫：
   //   ・一定要等 LINE 元件載完、初始化結束（成功、失敗或逾時）才換畫面：換畫面（document.open）會中斷還在下載的元件
   //   ・開 liff.line.me/…?參數 進來（liff.state）：LINE 元件會跳到真正的網址 → 先等它跳，沒跳走才抓畫面（省一次 Apps Script）
@@ -110,7 +143,14 @@ html,body{margin:0;height:100%;background:var(--bg)}
     if (lineRedirect && liffP) gate = liffP.then(function () { return wait(1500); });
   }
 
-  Promise.all([pageP, gate]).then(function (a) { show(a[0]); }, fail);
+  var netP = pageP.then(function (j) { saveCache(j); return j; });
+  if (cached) {
+    // 有存過：等 LINE 元件好了就先畫上次的畫面；新抓的只存起來（現在換掉會讓畫面閃一下、打斷操作）
+    netP.catch(function () {});
+    gate.then(function () { show(cached); });
+  } else {
+    Promise.all([netP, gate]).then(function (a) { show(a[0]); }, fail);
+  }
 
   // ★ 一定要等這頁本身解析完才換成畫面：解析中呼叫 document.open() 會被瀏覽器忽略，畫面會接在載入畫面後面
   function show(j) {
