@@ -43,22 +43,17 @@ html,body{margin:0;height:100%;background:var(--bg)}
   var LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
   var PASS = ['p', 'host', 'gid', 'di', 'k', 'liff.state'];   // 只把這些參數交給 Apps Script（登入用的 code 等不外傳）
 
-  var q = null;
-  try { q = new URLSearchParams(location.search); } catch (e) {}
-  function has(k) { return !!(q && q.has(k)); }
-  var view = (q && q.get('p')) || '';
-  var useLiff = view !== 'bview';
-  // LINE 會自己轉址的情況：開 liff.line.me/…?參數（liff.state），或 LINE 以外瀏覽器登入回來（liffClientId）
-  var lineRedirect = has('liff.state') || has('liffClientId');
-
   var msg = document.getElementById('msg'), retry = document.getElementById('retry');
   retry.onclick = function () { location.reload(); };
   var done = false;
 
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+  var staleShown = false;
+
   // 1. LINE 元件（LIFF）和抓畫面同時進行；畫面裡的程式直接沿用這個結果（window.__JP_LIFF_P），不重複初始化
   function initLiff() {
+    if (window.__JP_LIFF_P) return window.__JP_LIFF_P;
     return new Promise(function (resolve) {
       var t = setTimeout(function () { resolve(false); }, 6000);
       var go = function () {
@@ -76,82 +71,6 @@ html,body{margin:0;height:100%;background:var(--bg)}
       document.head.appendChild(s);
     });
   }
-  var liffP = useLiff ? initLiff() : null;
-  if (liffP) window.__JP_LIFF_P = liffP;
-
-  // 2. 向 Apps Script 抓畫面（JSON）
-  var qs = 'web=page';
-  PASS.forEach(function (k) { if (has(k)) qs += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(q.get(k)); });
-  function fetchPage(n) {
-    return fetch(API + '?' + qs, { credentials: 'omit', cache: 'no-store' })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        if (!j || !j.ok || !j.html) { var er = new Error((j && j.e) || ''); er.jp = 1; throw er; }
-        return j;
-      })
-      .catch(function (e) {
-        if (n < 2 && !(e && e.jp)) {
-          msg.textContent = '連線中，請稍候';
-          return wait(1500).then(function () { return fetchPage(n + 1); });
-        }
-        throw e;
-      });
-  }
-
-  // 2b. ★ 2026/12/13 畫面存在手機上（localStorage）：第二次打開直接用上次的畫面，同時在背景抓新的，存給下一次用
-  //   ・畫面本身每個人都一樣（登入、場次、名單都是畫面打開後另外抓），存起來不含個人資料
-  //   ・不存：B群組名單（bview）、MVP 投票連結（畫面含當下的投票資訊）、LINE 轉址或登入回來的網址
-  //   ・最多存 3 天、最多 3 個網址；手機空間不夠就不存，照舊每次上網抓
-  var CK_PRE = 'jpw1:', MAX_AGE = 3 * 86400000, MAX_KEEP = 3;
-  var gidQ = (q && q.get('gid')) || '';
-  var CK = (!lineRedirect && !has('code') && view !== 'bview' && !/^mvp/i.test(gidQ)) ? CK_PRE + qs : null;
-  function readCache() {
-    if (!CK) return null;
-    try {
-      var o = JSON.parse(localStorage.getItem(CK) || 'null');
-      if (o && o.h && o.t && Date.now() - o.t < MAX_AGE) return { ok: 1, html: o.h, title: o.ti || '' };
-    } catch (e) {}
-    return null;
-  }
-  function saveCache(j) {
-    if (!CK) return;
-    try {
-      var old = [];
-      for (var i = 0; i < localStorage.length; i++) {
-        var k = localStorage.key(i);
-        if (k && k.indexOf(CK_PRE) === 0 && k !== CK) {
-          var t = 0; try { t = (JSON.parse(localStorage.getItem(k)) || {}).t || 0; } catch (x) {}
-          old.push({ k: k, t: t });
-        }
-      }
-      old.sort(function (a, b) { return b.t - a.t; });
-      old.slice(MAX_KEEP - 1).forEach(function (o) { localStorage.removeItem(o.k); });
-      localStorage.setItem(CK, JSON.stringify({ h: j.html, ti: j.title || '', t: Date.now() }));
-    } catch (e) { try { localStorage.removeItem(CK); } catch (x) {} }
-  }
-  var cached = readCache();
-
-  // 3. 什麼時候畫：
-  //   ・一定要等 LINE 元件載完、初始化結束（成功、失敗或逾時）才換畫面：換畫面（document.open）會中斷還在下載的元件
-  //   ・開 liff.line.me/…?參數 進來（liff.state）：LINE 元件會跳到真正的網址 → 先等它跳，沒跳走才抓畫面（省一次 Apps Script）
-  //   ・LINE 以外瀏覽器登入回來（liffClientId）：LINE 元件可能再跳一次 → 多等一下
-  var pageP, gate = liffP || Promise.resolve();
-  if (has('liff.state') && liffP) {
-    pageP = liffP.then(function () { return wait(1500); }).then(function () { return fetchPage(0); });
-  } else {
-    pageP = fetchPage(0);
-    if (lineRedirect && liffP) gate = liffP.then(function () { return wait(1500); });
-  }
-
-  var netP = pageP.then(function (j) { saveCache(j); return j; });
-  if (cached) {
-    // 有存過：等 LINE 元件好了就先畫上次的畫面；新抓的只存起來（現在換掉會讓畫面閃一下、打斷操作）
-    netP.catch(function () {});
-    gate.then(function () { show(cached); });
-  } else {
-    Promise.all([netP, gate]).then(function (a) { show(a[0]); }, fail);
-  }
-
   // ★ 一定要等這頁本身解析完才換成畫面：解析中呼叫 document.open() 會被瀏覽器忽略，畫面會接在載入畫面後面
   function show(j) {
     if (done) return;
@@ -168,10 +87,226 @@ html,body{margin:0;height:100%;background:var(--bg)}
   }
   function fail(e) {
     if (done) return;
+    var t = (e && e.jp && e.message) ? e.message : '連線失敗，請確認網路後再試一次';
+    if (staleShown) {
+      // 已經換成上次的畫面了：把上面那條改成錯誤＋重新整理
+      try {
+        var b = document.getElementById('jp-stale');
+        if (b) { b.innerHTML = ''; var sp = document.createElement('span'); sp.textContent = t; var bt = document.createElement('button');
+          bt.textContent = '重新整理'; bt.style.cssText = 'pointer-events:auto!important;border:none;border-radius:4px;padding:4px 12px;font:inherit;cursor:pointer';
+          bt.onclick = function () { location.reload(); }; b.appendChild(sp); b.appendChild(bt); }
+      } catch (x) {}
+      return;
+    }
     document.getElementById('spin').style.display = 'none';
-    msg.textContent = (e && e.jp && e.message) ? e.message : '連線失敗，請確認網路後再試一次';
+    msg.textContent = t;
     retry.style.display = 'inline-block';
   }
+
+  // ===== ★ 2026/12/30 報名頁快速通道（Ian 選的方案 C）=====
+  //   以前：先向 Apps Script 抓登入小頁（約 3 秒）→ 小頁再登入、抓報名頁（再約 3 秒），中間還要等 LINE 元件載完。
+  //   現在：一打開就直接呼叫 appRegBoot，拿到的就是登入後的報名頁（一趟）；
+  //         手機上記得登入（有票券）時不載 LINE 元件、不等 LINE 轉址（liff.state 由這裡自己展開成網址）。
+  //   等待的那幾秒先顯示上次的畫面（只存在這支手機、拿掉所有程式、按鈕不能按），上面寫「正在更新」，拿到新的就換掉。
+  //   任何一步不順（票券失效、連線失敗、不能用）就退回原本的流程，規則和以前完全一樣（都在 Apps Script 端判斷）。
+  var REG_LAST = 'jpreg1', REG_LAST_AGE = 3 * 86400000, REG_LAST_MAX = 1500000;
+  function post(fn, args, ms) {
+    var ctl = null, tm = null;
+    try { ctl = new AbortController(); tm = setTimeout(function () { ctl.abort(); }, ms || 25000); } catch (e) {}
+    return fetch(API, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ jpapi: 1, fn: fn, args: args || [] }),
+      credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: ctl ? ctl.signal : undefined
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (tm) clearTimeout(tm);
+      if (!j || !j.ok) throw new Error('fail');
+      return j.r || {};
+    }, function (e) { if (tm) clearTimeout(tm); throw e; });
+  }
+  function getTk() { try { return localStorage.getItem('jp_tk') || ''; } catch (e) { return ''; } }
+  function tkUid(tk) { var p = String(tk || '').split('.'); return p.length === 4 ? p[1] : ''; }
+  function readLast(uid) {
+    if (!uid) return '';
+    try {
+      var o = JSON.parse(localStorage.getItem(REG_LAST) || 'null');
+      if (o && o.u === uid && o.h && Date.now() - o.t < REG_LAST_AGE) return o.h;
+    } catch (e) {}
+    return '';
+  }
+  function saveLast(uid, html) {
+    try {
+      // 只存畫面：所有 <script> 拿掉（登入票券和程式都在裡面），所以存起來的這份不能操作，也沒有票券
+      var h = String(html || '').replace(/<script\b[\s\S]*?<\/script\s*>/gi, '');
+      if (!uid || h.length > REG_LAST_MAX) { localStorage.removeItem(REG_LAST); return; }
+      localStorage.setItem(REG_LAST, JSON.stringify({ u: uid, h: h, t: Date.now() }));
+    } catch (e) { try { localStorage.removeItem(REG_LAST); } catch (x) {} }
+  }
+  function clearLast() { try { localStorage.removeItem(REG_LAST); } catch (e) {} }
+  // 上次的畫面：按鈕、輸入框、連結都不能按（避免按到舊資料），最上面一條「正在更新」
+  function showLast(h) {
+    if (done || staleShown) return;
+    var bar = '<style>a,button,input,select,textarea,label,summary,[onclick]{pointer-events:none!important}' +
+      '#jp-stale{position:fixed;left:0;right:0;top:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;gap:8px;' +
+      'padding:8px 12px;font:600 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans TC",sans-serif;letter-spacing:.06em;' +
+      'background:#1F2A44;color:#F6EBD0;box-shadow:0 2px 8px rgba(0,0,0,.18)}' +
+      '@media (prefers-color-scheme:dark){#jp-stale{background:#E2B65C;color:#11141D}}' +
+      '#jp-stale i{width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:jpsp .8s linear infinite}' +
+      '@keyframes jpsp{to{transform:rotate(360deg)}}</style>' +
+      '<div id="jp-stale"><i></i><span id="jp-stale-t">正在更新最新資料</span></div>';
+    var m = h.match(/<body[^>]*>/i);
+    var page = m ? h.replace(m[0], m[0] + bar) : bar + h;
+    staleShown = true;
+    var go = function () { setTimeout(function () { if (done) return; document.open(); document.write(page); document.close(); }, 0); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  }
+  // liff.state（從 liff.line.me/…?p=reg 打開時）自己展開成真正的網址，不用等 LINE 元件轉址重開一次
+  function stateQs(q) {
+    var st = (q && q.get('liff.state')) || '';
+    if (!st) return null;
+    if (st.charAt(0) !== '?') return false;     // 帶路徑的不處理，照原本流程
+    return st;
+  }
+  // 是不是報名頁（規則和 Apps Script 的 webPage_ 一樣：p=reg，或舊的臨打連結 ?di=1）
+  function isRegQs(qq) {
+    if (!qq) return false;
+    var p = qq.get('p') || '', gid = qq.get('gid') || '';
+    if (p === 'reg') return true;
+    return !p && qq.get('di') === '1' && !qq.get('host') && !/^[a-z]/i.test(gid);
+  }
+  function fastReg() {
+    var q0 = null;
+    try { q0 = new URLSearchParams(location.search); } catch (e) { return false; }
+    if (q0.has('code') || q0.has('liffClientId')) return false;   // LINE 登入回來的網址：照原本流程
+    var st = stateQs(q0);
+    if (st === false) return false;
+    var qq = q0;
+    if (st) { try { qq = new URLSearchParams(st); } catch (e) { return false; } }
+    if (!isRegQs(qq)) return false;
+    var tk = getTk();
+    if (!tk) {
+      // 沒有記得登入：要靠 LINE 元件登入。等它好了直接拿報名頁，不用先抓登入小頁（從 liff.line.me 打開時 LINE 會先轉址重開）
+      var lp = initLiff(); window.__JP_LIFF_P = lp;
+      (st ? lp.then(function () { return wait(1500); }) : lp).then(function () {
+        var L = window.liff;
+        if (!window.__JP_LIFF_OK || !L || !L.isLoggedIn || !L.isLoggedIn()) { legacy(); return; }
+        var idt = '', at = '';
+        try { idt = L.getIDToken() || ''; } catch (e) {}
+        try { at = L.getAccessToken() || ''; } catch (e) {}
+        post('appRegBoot', ['', idt, at]).then(function (r) {
+          if (r.html && (r.ok || r.denied)) { if (r.ok) saveLast(tkUid(getTk()), r.html); show(r); }
+          else legacy();
+        }, function () { legacy(); });
+      });
+      return true;
+    }
+    if (st) { try { history.replaceState(history.state, '', location.pathname + st + location.hash); } catch (e) {} }
+    var uid = tkUid(tk);
+    var last = readLast(uid);
+    if (last) showLast(last);
+    var boot = function (n) {
+      return post('appRegBoot', [tk, '', '']).catch(function (e) {
+        if (n < 1) { if (!staleShown) msg.textContent = '連線中，請稍候'; return wait(1200).then(function () { return boot(n + 1); }); }
+        throw e;
+      });
+    };
+    boot(0).then(function (r) {
+      if (r.ok && r.html) { saveLast(uid, r.html); show(r); return; }
+      if (r.denied && r.html) { clearLast(); show(r); return; }
+      if (r.bad) { clearLast(); try { localStorage.removeItem('jp_tk'); } catch (e) {} }
+      legacy();
+    }, function () { legacy(); });
+    return true;
+  }
+
+  // ===== 原本的流程（除了報名頁快速通道以外，全部照舊） =====
+  function legacy() {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    function has(k) { return !!(q && q.has(k)); }
+    var view = (q && q.get('p')) || '';
+    var useLiff = view !== 'bview';
+    // LINE 會自己轉址的情況：開 liff.line.me/…?參數（liff.state），或 LINE 以外瀏覽器登入回來（liffClientId）
+    var lineRedirect = has('liff.state') || has('liffClientId');
+
+    var liffP = useLiff ? initLiff() : null;
+    if (liffP) window.__JP_LIFF_P = liffP;
+
+    // 2. 向 Apps Script 抓畫面（JSON）
+    var qs = 'web=page';
+    PASS.forEach(function (k) { if (has(k)) qs += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(q.get(k)); });
+    function fetchPage(n) {
+      return fetch(API + '?' + qs, { credentials: 'omit', cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j || !j.ok || !j.html) { var er = new Error((j && j.e) || ''); er.jp = 1; throw er; }
+          return j;
+        })
+        .catch(function (e) {
+          if (n < 2 && !(e && e.jp)) {
+            msg.textContent = '連線中，請稍候';
+            return wait(1500).then(function () { return fetchPage(n + 1); });
+          }
+          throw e;
+        });
+    }
+
+    // 2b. ★ 2026/12/13 畫面存在手機上（localStorage）：第二次打開直接用上次的畫面，同時在背景抓新的，存給下一次用
+    //   ・畫面本身每個人都一樣（登入、場次、名單都是畫面打開後另外抓），存起來不含個人資料
+    //   ・不存：B群組名單（bview）、MVP 投票連結（畫面含當下的投票資訊）、LINE 轉址或登入回來的網址
+    //   ・最多存 3 天、最多 3 個網址；手機空間不夠就不存，照舊每次上網抓
+    var CK_PRE = 'jpw1:', MAX_AGE = 3 * 86400000, MAX_KEEP = 3;
+    var gidQ = (q && q.get('gid')) || '';
+    var CK = (!lineRedirect && !has('code') && view !== 'bview' && !/^mvp/i.test(gidQ)) ? CK_PRE + qs : null;
+    function readCache() {
+      if (!CK) return null;
+      try {
+        var o = JSON.parse(localStorage.getItem(CK) || 'null');
+        if (o && o.h && o.t && Date.now() - o.t < MAX_AGE) return { ok: 1, html: o.h, title: o.ti || '' };
+      } catch (e) {}
+      return null;
+    }
+    function saveCache(j) {
+      if (!CK) return;
+      try {
+        var old = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(CK_PRE) === 0 && k !== CK) {
+            var t = 0; try { t = (JSON.parse(localStorage.getItem(k)) || {}).t || 0; } catch (x) {}
+            old.push({ k: k, t: t });
+          }
+        }
+        old.sort(function (a, b) { return b.t - a.t; });
+        old.slice(MAX_KEEP - 1).forEach(function (o) { localStorage.removeItem(o.k); });
+        localStorage.setItem(CK, JSON.stringify({ h: j.html, ti: j.title || '', t: Date.now() }));
+      } catch (e) { try { localStorage.removeItem(CK); } catch (x) {} }
+    }
+    var cached = readCache();
+
+    // 3. 什麼時候畫：
+    //   ・一定要等 LINE 元件載完、初始化結束（成功、失敗或逾時）才換畫面：換畫面（document.open）會中斷還在下載的元件
+    //   ・開 liff.line.me/…?參數 進來（liff.state）：LINE 元件會跳到真正的網址 → 先等它跳，沒跳走才抓畫面（省一次 Apps Script）
+    //   ・LINE 以外瀏覽器登入回來（liffClientId）：LINE 元件可能再跳一次 → 多等一下
+    var pageP, gate = liffP || Promise.resolve();
+    if (has('liff.state') && liffP) {
+      pageP = liffP.then(function () { return wait(1500); }).then(function () { return fetchPage(0); });
+    } else {
+      pageP = fetchPage(0);
+      if (lineRedirect && liffP) gate = liffP.then(function () { return wait(1500); });
+    }
+
+    var netP = pageP.then(function (j) { saveCache(j); return j; });
+    if (cached) {
+      // 有存過：等 LINE 元件好了就先畫上次的畫面；新抓的只存起來（現在換掉會讓畫面閃一下、打斷操作）
+      netP.catch(function () {});
+      gate.then(function () { show(cached); });
+    } else {
+      Promise.all([netP, gate]).then(function (a) { show(a[0]); }, fail);
+    }
+
+  }
+
+  if (!fastReg()) legacy();
 })();
 </script>
 </body>
