@@ -193,7 +193,7 @@ html,body{margin:0;height:100%;background:var(--bg)}
         try { idt = L.getIDToken() || ''; } catch (e) {}
         try { at = L.getAccessToken() || ''; } catch (e) {}
         post('appRegBoot', ['', idt, at]).then(function (r) {
-          if (r.html && (r.ok || r.denied)) { if (r.ok) saveLast(tkUid(getTk()), r.html); show(r); }
+          if (r.html && (r.ok || r.denied)) { if (r.ok && r.et) setEt(r.et); show(r); }
           else legacy();
         }, function () { legacy(); });
       });
@@ -201,6 +201,50 @@ html,body{margin:0;height:100%;background:var(--bg)}
     }
     if (st) { try { history.replaceState(history.state, '', location.pathname + st + location.hash); } catch (e) {} }
     var uid = tkUid(tk);
+    // ★ 方案 A：先向 Cloudflare 拿 Apps Script 事先畫好的報名頁（約 0.3 秒）；沒有或太舊才照下面的方式向 Apps Script 拿
+    var et = getEt();
+    if (EDGE && et && tkLeft(tk) > 7 * 86400000 && tkLeft(et) > 86400000 && tkUid(et) === uid) {
+      edgeGet(et).then(function (r) {
+        if (r && r.ok && r.html && r.html.indexOf('__JP_TK__') >= 0) { showEdge(r, tk, uid); return; }
+        bootGas(tk, uid);
+      }, function () { bootGas(tk, uid); });
+      return true;
+    }
+    bootGas(tk, uid);
+    return true;
+  }
+
+  // ===== ★ 2026/12/30 方案 A：從 Cloudflare 拿畫好的報名頁 =====
+  var EDGE = 'https://volley-platform-api.volley-go.workers.dev/v1/jp/page';
+  var TK_RE = /^v1\.U[0-9a-f]{32}\.[0-9a-z]+\.[A-Za-z0-9_-]+$/;
+  function getEt() { try { return localStorage.getItem('jp_et') || ''; } catch (e) { return ''; } }
+  function setEt(et) { try { if (et && /^e1\.U[0-9a-f]{32}\./.test(et)) localStorage.setItem('jp_et', et); } catch (e) {} }
+  function tkLeft(t) { var p = String(t || '').split('.'); var exp = p.length === 4 ? parseInt(p[2], 36) : 0; return exp ? exp - Date.now() : 0; }
+  function edgeGet(et) {
+    var ctl = null, tm = null;
+    try { ctl = new AbortController(); tm = setTimeout(function () { ctl.abort(); }, 3500); } catch (e) {}
+    return fetch(EDGE, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ et: et }),
+      credentials: 'omit', cache: 'no-store', signal: ctl ? ctl.signal : undefined
+    }).then(function (r) { if (tm) clearTimeout(tm); return r.json(); }, function (e) { if (tm) clearTimeout(tm); throw e; });
+  }
+  function showEdge(r, tk, uid) {
+    if (!TK_RE.test(tk)) { bootGas(tk, uid); return; }
+    var html = r.html.split('__JP_TK__').join(tk);
+    // 畫好超過 10 分鐘：打開後在背景重抓一次場次（照原本的「重新整理」，不跳讀取畫面）
+    if ((r.age || 0) > 600000) {
+      var add = '<script>setTimeout(function(){try{refreshContent(true);}catch(e){}},600);<\/script>';
+      var i = html.lastIndexOf('</body>');
+      html = i >= 0 ? html.slice(0, i) + add + html.slice(i) : html + add;
+    }
+    saveLast(uid, html);
+    show({ html: html });
+    // 背景：讓 Apps Script 把自己這份重畫送到 Cloudflare（下次打開就是最新的），順便換新的加速票券
+    setTimeout(function () {
+      post('appCfeRefresh', [tk], 30000).then(function (x) { if (x && x.et) setEt(x.et); }, function () {});
+    }, 1500);
+  }
+  function bootGas(tk, uid) {
     var last = readLast(uid);
     if (last) showLast(last);
     var boot = function (n) {
@@ -210,12 +254,11 @@ html,body{margin:0;height:100%;background:var(--bg)}
       });
     };
     boot(0).then(function (r) {
-      if (r.ok && r.html) { saveLast(uid, r.html); show(r); return; }
+      if (r.ok && r.html) { if (r.et) setEt(r.et); saveLast(uid, r.html); show(r); return; }
       if (r.denied && r.html) { clearLast(); show(r); return; }
-      if (r.bad) { clearLast(); try { localStorage.removeItem('jp_tk'); } catch (e) {} }
+      if (r.bad) { clearLast(); try { localStorage.removeItem('jp_tk'); localStorage.removeItem('jp_et'); } catch (e) {} }
       legacy();
     }, function () { legacy(); });
-    return true;
   }
 
   // ===== 原本的流程（除了報名頁快速通道以外，全部照舊） =====
